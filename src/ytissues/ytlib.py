@@ -267,17 +267,25 @@ class Issue:
 
     @staticmethod
     def load(project_id: str) -> list:
-        the_request = get_request(
-            Issue.get_list.format(project_id=project_id),
-            f"fields={Issue.fields}&$top=1000",
-        )
-        opened_url = request.urlopen(the_request)
-        if opened_url.getcode() == 200:
-            data = opened_url.read()
-            json_data = json.loads(data)
+        """Load every issue in the order returned by YouTrack."""
+        resource = Issue.get_list.format(project_id=project_id)
+        issues = []
+        seen_ids = set()
+        while True:
+            # The server may return fewer than $top even when more issues follow.
+            query = f"fields={Issue.fields}&$top=1000&$skip={len(issues)}"
+            opened_url = request.urlopen(get_request(resource, query))
+            if opened_url.getcode() != 200:
+                raise IOError(f"Error {opened_url.getcode()} receiving data")
+
+            json_data = json.loads(opened_url.read())
             if isinstance(json_data, list):
-                issues = []
+                if not json_data:
+                    return issues
                 for item in json_data:
+                    if item["id"] in seen_ids:
+                        raise IOError("Repeated issue while paginating project issues")
+                    seen_ids.add(item["id"])
                     created, updated, resolved = None, None, None
                     if item["created"] is not None:
                         created = datetime.fromtimestamp(item["created"] / 1000)
@@ -300,18 +308,12 @@ class Issue:
                         )
                     )
             else:
+                if issues:
+                    raise IOError("Expected a list on the next page of project issues")
                 try:
-                    issues = [
-                        Issue(
-                            issue_id=json_data["id"],
-                            project_id=project_id,
-                        )
-                    ]
+                    return [Issue(issue_id=json_data["id"], project_id=project_id)]
                 except KeyError:  # we got no project
-                    issues = []
-            return issues
-        else:
-            raise IOError(f"Error {opened_url.getcode()} receiving data")
+                    return []
 
 
 class IssueAttachment:

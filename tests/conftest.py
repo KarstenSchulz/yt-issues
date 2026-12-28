@@ -1,5 +1,7 @@
+import json
 import os
 from urllib import request
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
@@ -184,20 +186,27 @@ def empty_issue_list():
     return mocked_urlopen
 
 
-@pytest.fixture
-def one_issue_list():
-    def mocked_urlopen(*args, **kwargs):
-        return MockedIssueResponseOneIssueList()
+def _issue_pages(response_type):
+    def mocked_urlopen(req):
+        query = parse_qs(urlsplit(req.full_url).query)
+        response = response_type()
+        issues = json.loads(response.read())
+        skip = int(query.get("$skip", [0])[0])
+        top = int(query.get("$top", [len(issues)])[0])
+        response.RESPONSE = json.dumps(issues[skip : skip + top])
+        return response
 
     return mocked_urlopen
+
+
+@pytest.fixture
+def one_issue_list():
+    return _issue_pages(MockedIssueResponseOneIssueList)
 
 
 @pytest.fixture
 def filled_issue_list():
-    def mocked_urlopen(*args, **kwargs):
-        return MockedIssueResponseFilledList()
-
-    return mocked_urlopen
+    return _issue_pages(MockedIssueResponseFilledList)
 
 
 @pytest.fixture
